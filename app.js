@@ -488,7 +488,8 @@
             <select onchange="G.categoria('${m.id}',this.value)">${L.CATEGORIE_MOV.map(c => `<option ${sel(c, m.categoria || "")}>${c}</option>`).join("")}</select></div></div>`;
       }).join("") || `<p class="card mut">${filtro === "da_abbinare" ? "Tutto abbinato o classificato." : "Nessun movimento."}</p>`}</div>
       ${tot > 300 ? `<p class="mut">Mostrati 300 di ${tot}: filtra per mese.</p>` : ""}
-      ${par.mese ? `<p><button class="del sm" onclick="G.eliminaMese('${par.mese}')">Elimina i movimenti di ${par.mese} (per ricaricarli)</button></p>` : ""}`;
+      <p class="row">${par.mese ? `<button class="del sm" onclick="G.eliminaMese('${par.mese}')">Elimina i movimenti di ${par.mese}</button>` : ""}
+        ${D.movimenti.length ? `<button class="del sm" onclick="G.eliminaTuttiMov()">Elimina tutti i movimenti (${D.movimenti.length})</button>` : ""}</p>`;
     },
     dopo() { $("#fileBanca").onchange = e => leggiBanca(e.target.files[0]); },
   };
@@ -510,7 +511,7 @@
         let txt; try { txt = new TextDecoder("utf-8", { fatal: true }).decode(u8); } catch (e) { txt = new TextDecoder("windows-1252").decode(u8); }
         rows = L.parseCsv(txt.replace(/^\uFEFF/, ""));
       } else {
-        const wb = XLSX.read(u8, { type: "array", cellDates: true, raw: false });
+        const wb = XLSX.read(u8, { type: "array", cellDates: true, raw: true }); // raw: testo così com'è (formati italiani)
         rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }).map(r => r.map(celle));
       }
       if (!rows.length) throw new Error("file vuoto");
@@ -572,6 +573,7 @@
   }, "Salvataggio…");
   G.categoria = (mid, c) => prova(async () => { await modifica(d => { const m = d.movimenti.find(x => x.id === mid); if (m) m.categoria = c; }); render(); }, "Salvataggio…");
   G.autoAbbina = () => prova(async () => { const n = await modifica(d => L.abbinaAutomatico(d)); toast(`Abbinati ${n} movimenti.`); render(); }, "Abbinamento…");
+  G.eliminaTuttiMov = () => { if (confirm(`Eliminare tutti i ${D.movimenti.length} movimenti bancari? Le fatture restano; dopo ricarichi l'estratto conto.`)) prova(async () => { await modifica(d => { d.movimenti = []; }); vai("#/banca?filtro=tutti"); }, "Salvataggio…"); };
   G.eliminaMese = mese => { if (confirm(`Eliminare tutti i movimenti di ${mese}?`)) prova(async () => { await modifica(d => { d.movimenti = d.movimenti.filter(m => !m.data.startsWith(mese)); }); vai("#/banca?filtro=tutti"); }); };
 
   // ================================================================ SPESE

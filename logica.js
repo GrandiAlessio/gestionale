@@ -170,18 +170,32 @@
       let s = 0;
       if (Math.abs(f.residuo - imp) < 0.01) s += 50;
       else if (Math.abs(f.da_pagare - imp) < 0.01) s += 40;
-      const num = (f.numero || "").toUpperCase().replace(/\s/g, "");
-      if (num && new RegExp("(^|[^0-9])" + esc(num) + "(?![0-9])").test(compatta)) s += 30;
-      else {
-        const cifre = (num.match(/\d+/) || [""])[0].replace(/^0+/, "");
-        if (cifre && new RegExp("(FATT|FT|FAT|N\\.|NR|SALDO|ACCONTO)\\D{0,6}0*" + cifre + "(?!\\d)").test(compatta)) s += 25;
-      }
+      if (numeroCitato(f, descr)) s += 30;
       const parole = ((f.controparte || "").toUpperCase().match(/[A-Z0-9]{4,}/g) || []).filter(w => !STOP.includes(w));
       if (parole.some(w => descr.includes(w))) s += 20;
       if (mov.data && f.data && mov.data < f.data) s -= 30;
       if (s >= 20) out.push({ s, f });
     }
     return out.sort((a, b) => b.s - a.s || (a.f.data < b.f.data ? -1 : 1));
+  }
+
+  /** true se la causale cita il numero della fattura (es. "FT.77/26", "FPR 84/26", "SALDO FATTURA N. 66", "RIF. 2026 67"). */
+  function numeroCitato(f, descrU) {
+    const num = (f.numero || "").toUpperCase();
+    const n = (num.match(/\d+/) || [""])[0].replace(/^0+/, "");
+    if (!n) return false;
+    const anno = (f.data || "").slice(0, 4), aa = anno.slice(2);
+    const compatta = descrU.replace(/\s/g, "");
+    if (num.replace(/\s/g, "").length > n.length + 1 && compatta.includes(num.replace(/\s/g, ""))) return true;
+    if (anno && new RegExp("RIF\\.?\\W*" + anno + "\\W+0*" + n + "(?!\\d)").test(descrU)) return true;
+    const re = new RegExp("(FATTURA|FATT|FT|FAT|FPR|N\\.|NR|N°|NUM|RIF|SALDO|S\\.?DO|ACCONTO)\\W{0,8}(?:(?:N|NR|N°|FPR)\\W{0,3})*0*" + n + "(?!\\d)(?:\\s*[/-]\\s*(\\d{2,4}))?", "g");
+    let m;
+    while ((m = re.exec(descrU))) {
+      if (!m[2]) return true;
+      const y = m[2];
+      if (y === anno || y === aa) return true;
+    }
+    return false;
   }
 
   /** Abbina in automatico; modifica dati.movimenti; restituisce il numero di abbinamenti */
@@ -264,7 +278,7 @@
   }
 
   const api = { leggiReportAruba, dataCella, CAMPI, CATEGORIE_MOV, CATEGORIE_SPESE, parseCsv, trovaIntestazione, proponiMappa, parseImporto, parseData,
-    converti, categoriaAuto, statoFatture, candidati, abbinaAutomatico, riepilogoMesi, r2, oggi, isoDate, hash };
+    converti, categoriaAuto, statoFatture, candidati, numeroCitato, abbinaAutomatico, riepilogoMesi, r2, oggi, isoDate, hash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Logica = api;
 })(typeof window !== "undefined" ? window : globalThis);
