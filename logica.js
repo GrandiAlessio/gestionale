@@ -11,8 +11,8 @@
     dare: ["dare", "uscite", "addebiti", "addebito"],
     avere: ["avere", "entrate", "accrediti", "accredito"],
   };
-  const CATEGORIE_MOV = ["", "Incasso fattura", "Pagamento fornitore", "F24 / tasse", "Banca: commissioni",
-    "Carburante / auto", "Spese trasferta", "Prelievo / personale", "Giroconto", "Altro"];
+  const CATEGORIE_MOV = ["", "Incasso fattura", "Pagamento fornitore", "F24 / tasse", "Banca: commissioni", "Addebito carta",
+    "Carburante / auto", "Pedaggi", "Spese trasferta", "Prelievo / personale", "Giroconto", "Altro"];
   const CATEGORIE_SPESE = ["Vitto", "Alloggio", "Carburante", "Pedaggi", "Parcheggi", "Treno/aereo/taxi",
     "Rimborso km", "Materiale/attrezzatura", "Telefono/internet", "Software", "Altro"];
 
@@ -50,8 +50,14 @@
     return 0;
   }
 
+  const eCarta = header => { const low = header.map(c => String(c).toLowerCase().trim()); return low.includes("nr carta") && low.some(c => c.startsWith("importo in euro")); };
+
   function proponiMappa(header) {
     const low = header.map(c => String(c).toLowerCase().trim());
+    if (eCarta(header)) {
+      const i = k => low.findIndex(c => c.startsWith(k));
+      return { data: i("data acquisto"), valuta: i("data registr"), descrizione: i("descrizione"), importo: i("importo in euro"), dare: -1, avere: -1 };
+    }
     const m = {};
     const usati = () => Object.values(m);
     for (const campo of ["valuta", "dare", "avere", "importo", "descrizione", "data"]) {
@@ -59,6 +65,7 @@
         for (let i = 0; i < low.length; i++) {
           if (usati().includes(i)) continue;
           const c = low[i];
+          if (campo === "valuta" && (c.includes("importo") || c.includes("originale"))) continue;
           if ((c === p || c.includes(p)) && !(campo === "data" && c.includes("valuta"))) { m[campo] = i; break outer; }
         }
       }
@@ -133,6 +140,10 @@
     if (["COMMISSION", "CANONE", "COMPETENZE", "IMPOSTA DI BOLLO"].some(k => d.includes(k))) return "Banca: commissioni";
     if (d.includes("PRELIEVO") && imp < 0) return "Prelievo / personale";
     if (d.includes("GIROCONTO")) return "Giroconto";
+    if (d.includes("CARTA DEL CREDITO COOPERATIVO") || d.includes("DIRECT ISSUING")) return "Addebito carta";
+    if (/^ASPIT\b|AUTOSTRAD|TELEPASS/.test(d)) return "Pedaggi";
+    if (/\b(ENI|Q8|ESSO|AGIP|TAMOIL|IP|API)\b.*(STAZ|SERV|CARB)|CARBURANT|DISTRIB/.test(d)) return "Carburante / auto";
+    if (/\b(BAR|AUTOGRILL|RISTOR|TRATTORIA|PIZZ|OSTERIA|HOTEL|ALBERGO|CAFFE)/.test(d) && imp < 0) return "Spese trasferta";
     return "";
   }
 
@@ -166,11 +177,16 @@
     const compatta = descr.replace(/\s/g, "");
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const out = [];
+    const carta = mov.conto === "Carta";
     for (const f of fattureStato) {
-      if (f.tipo !== tipo || !aperta(f)) continue;
+      if (f.tipo !== tipo) continue;
+      const implicita = f.tipo === "ricevuta" && f.stato === "pagata" && !f.pagato && !f.pagata_manuale && (f.modalita === "MP08" || f.modalita === "MP01");
+      if (!aperta(f) && !implicita) continue;
+      const residuo = implicita ? f.da_pagare : f.residuo;
       let s = 0;
-      if (Math.abs(f.residuo - imp) < 0.01) s += 50;
+      if (Math.abs(residuo - imp) < 0.01) s += 50;
       else if (Math.abs(f.da_pagare - imp) < 0.01) s += 40;
+      if (carta && s >= 40 && mov.data && f.data && Math.abs(new Date(f.data) - new Date(mov.data)) / 86400000 <= 5) s += 20;
       if (numeroCitato(f, descr)) s += 30;
       const parole = ((f.controparte || "").toUpperCase().match(/[A-Z0-9]{4,}/g) || []).filter(w => !STOP.includes(w));
       if (parole.some(w => descr.includes(w))) s += 20;
@@ -180,7 +196,7 @@
       }
       if (s >= 50 && s < 70 && tipo === "ricevuta" && /RI\.?BA\b|RIBA/.test(descr) && mov.data >= f.data &&
           fattureStato.filter(x => x.tipo === tipo && aperta(x) && Math.abs(x.residuo - imp) < 0.01).length === 1) s += 20;
-      if (s >= 20) out.push({ s, f });
+      if (s >= 20) out.push({ s, f: implicita ? { ...f, residuo } : f });
     }
     return out.sort((a, b) => b.s - a.s || (a.f.data < b.f.data ? -1 : 1));
   }
@@ -226,7 +242,7 @@
     const g = m => (r[m] = r[m] || { vendite: 0, iva_debito: 0, acquisti: 0, iva_credito: 0, entrate: 0, uscite: 0, note_spese: 0 });
     for (const f of em) { const x = g(f.data.slice(0, 7)); x.vendite += f.imponibile; x.iva_debito += f.iva; }
     for (const f of ric) { const x = g(f.data.slice(0, 7)); x.acquisti += f.imponibile; x.iva_credito += f.iva; }
-    for (const m of mov) { const x = g(m.data.slice(0, 7)); if (m.importo > 0) x.entrate += m.importo; else x.uscite -= m.importo; }
+    for (const m of mov) { if (m.conto === "Carta") continue; const x = g(m.data.slice(0, 7)); if (m.importo > 0) x.entrate += m.importo; else x.uscite -= m.importo; }
     for (const s of sp) g(s.data.slice(0, 7)).note_spese += s.importo;
     return Object.keys(r).sort().map(m => {
       const x = r[m];
@@ -284,7 +300,7 @@
     return { tipo, fatture };
   }
 
-  const api = { leggiReportAruba, dataCella, CAMPI, CATEGORIE_MOV, CATEGORIE_SPESE, parseCsv, trovaIntestazione, proponiMappa, parseImporto, parseData,
+  const api = { eCarta, leggiReportAruba, dataCella, CAMPI, CATEGORIE_MOV, CATEGORIE_SPESE, parseCsv, trovaIntestazione, proponiMappa, parseImporto, parseData,
     converti, categoriaAuto, statoFatture, candidati, numeroCitato, abbinaAutomatico, riepilogoMesi, r2, oggi, isoDate, hash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Logica = api;

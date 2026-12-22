@@ -470,19 +470,22 @@
     html(par) {
       const filtro = par.filtro || "da_abbinare";
       const mesi = [...new Set(D.movimenti.map(m => m.data.slice(0, 7)))].sort().reverse();
-      let lista = D.movimenti.filter(m => (!par.mese || m.data.startsWith(par.mese)) &&
+      let lista = D.movimenti.filter(m => (!par.mese || m.data.startsWith(par.mese)) && (!par.conto || (m.conto || "BCC") === par.conto) &&
         (filtro === "tutti" || (filtro === "entrate" && m.importo > 0) || (filtro === "uscite" && m.importo < 0) || (filtro === "da_abbinare" && !m.fattura_id && !m.categoria)));
       lista.sort((a, b) => (a.data < b.data ? 1 : -1));
       const tot = lista.length; lista = lista.slice(0, 300);
       const fs = fatture(), byId = Object.fromEntries(fs.map(f => [f.id, f]));
       const aperte = fs.filter(f => f.residuo > 0);
       const q = (k, v) => "#/banca?" + new URLSearchParams({ ...par, [k]: v }).toString();
-      return `<h1>Banca</h1>
-      <div class="card"><label class="btn">Carica estratto conto (CSV, XLS, XLSX)<input type="file" id="fileBanca" accept=".csv,.txt,.xls,.xlsx" hidden></label>
-        <p class="mut">Home banking BCC → Conto → Movimenti → scegli il periodo → Esporta in Excel o CSV. Puoi ricaricare periodi sovrapposti: i doppioni vengono saltati.</p></div>
+      const nCarta = D.movimenti.filter(m => m.conto === "Carta").length;
+      return `<h1>Banca e carta</h1>
+      <div class="card"><div class="row"><label class="btn">Carica estratto conto BCC<input type="file" id="fileBanca" accept=".csv,.txt,.xls,.xlsx" hidden></label>
+        <label class="btn sec">Carica movimenti carta di credito<input type="file" id="fileCarta" accept=".csv,.txt,.xls,.xlsx" multiple hidden></label></div>
+        <p class="mut">Conto: home banking BCC → Movimenti → Esporta (Excel o CSV). Carta: portale della carta → Lista movimenti → scarica (anche più file insieme). Puoi ricaricare periodi sovrapposti: i doppioni vengono saltati. L'addebito mensile della carta sul conto viene segnato come "Addebito carta", così le spese non contano due volte.</p></div>
       <div class="row between filtri"><div class="row">
         <select onchange="location.hash=this.value">${[["da_abbinare", "Da abbinare / classificare"], ["tutti", "Tutti"], ["entrate", "Entrate"], ["uscite", "Uscite"]].map(([k, v]) => `<option value="${q("filtro", k)}" ${sel(k, filtro)}>${v}</option>`).join("")}</select>
-        <select onchange="location.hash=this.value"><option value="${q("mese", "")}">Tutti i mesi</option>${mesi.map(m => `<option value="${q("mese", m)}" ${sel(m, par.mese)}>${m}</option>`).join("")}</select></div>
+        <select onchange="location.hash=this.value"><option value="${q("mese", "")}">Tutti i mesi</option>${mesi.map(m => `<option value="${q("mese", m)}" ${sel(m, par.mese)}>${m}</option>`).join("")}</select>
+        ${nCarta ? `<select onchange="location.hash=this.value">${[["", "Conto e carta"], ["BCC", "Solo conto BCC"], ["Carta", "Solo carta"]].map(([k, v]) => `<option value="${q("conto", k)}" ${sel(k, par.conto || "")}>${v}</option>`).join("")}</select>` : ""}</div>
         <button class="sec" onclick="G.autoAbbina()">Abbina automaticamente</button></div>
       <div class="lista">${lista.map(m => {
         const f = m.fattura_id && byId[m.fattura_id];
@@ -490,7 +493,7 @@
         const cand = f ? [] : L.candidati(m, fs).slice(0, 5);
         const altre = aperte.filter(x => x.tipo === tipo);
         return `<div class="riga mov">
-          <div class="c1"><div class="mut">${dIta(m.data)}</div>${h(m.descrizione)}</div>
+          <div class="c1"><div class="mut">${dIta(m.data)}${m.conto === "Carta" ? ' · <span class="tag">carta</span>' : ""}</div>${h(m.descrizione)}</div>
           <div class="c2"><b class="${m.importo > 0 ? "pos" : ""}">${eur(m.importo)}</b></div>
           <div class="c3">${f ? `<a href="#/fattura?id=${f.id}">Fatt. ${h(f.numero)} · ${h(f.controparte)}</a> <button class="sec sm" onclick="G.abbina('${m.id}','')">×</button>` :
             `<select onchange="G.abbina('${m.id}',this.value)"><option value="">Abbina a fattura…</option>${cand.length ? `<optgroup label="Suggerite">${cand.map(c => `<option value="${c.f.id}">${h(c.f.numero)} ${h(c.f.controparte.slice(0, 25))} ${eur(c.f.residuo)}</option>`).join("")}</optgroup>` : ""}<optgroup label="Tutte le aperte">${altre.map(x => `<option value="${x.id}">${h(x.numero)} ${h(x.controparte.slice(0, 25))} ${eur(x.residuo)}</option>`).join("")}</optgroup></select>`}
@@ -500,7 +503,10 @@
       <p class="row">${par.mese ? `<button class="del sm" onclick="G.eliminaMese('${par.mese}')">Elimina i movimenti di ${par.mese}</button>` : ""}
         ${D.movimenti.length ? `<button class="del sm" onclick="G.eliminaTuttiMov()">Elimina tutti i movimenti (${D.movimenti.length})</button>` : ""}</p>`;
     },
-    dopo() { $("#fileBanca").onchange = e => leggiBanca(e.target.files[0]); },
+    dopo() {
+      $("#fileBanca").onchange = e => leggiBanca(e.target.files[0], "BCC");
+      $("#fileCarta").onchange = e => leggiCarta([...e.target.files]);
+    },
   };
 
   function celle(v) {
@@ -509,9 +515,7 @@
     if (typeof v === "number") return v.toFixed(2).replace(".", ",");
     return String(v).trim();
   }
-  async function leggiBanca(file) {
-    if (!file) return;
-    await prova(async () => {
+  async function leggiRighe(file) {
       const buf = await leggiFileInput(file);
       let rows;
       const u8 = new Uint8Array(buf);
@@ -523,14 +527,56 @@
         const wb = XLSX.read(u8, { type: "array", cellDates: true, raw: true }); // raw: testo così com'è (formati italiani)
         rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }).map(r => r.map(celle));
       }
+      return rows;
+  }
+  async function leggiBanca(file, conto) {
+    if (!file) return;
+    await prova(async () => {
+      const rows = await leggiRighe(file);
       if (!rows.length) throw new Error("file vuoto");
       const hI = L.trovaIntestazione(rows);
       let mappa = L.proponiMappa(rows[hI] || []);
       const salvata = imp().mappa_banca;
       if (mappa.data < 0 && salvata) mappa = salvata;
-      IMPORT = { rows, h: hI, mappa, nome: file.name };
+      IMPORT = { rows, h: hI, mappa, nome: file.name, conto: L.eCarta(rows[hI] || []) ? "Carta" : conto };
       vai("#/mappa");
     }, "Leggo il file…");
+  }
+
+  async function leggiCarta(files) {
+    if (!files.length) return;
+    await prova(async () => {
+      const movs = [];
+      for (const f of files) {
+        const rows = await leggiRighe(f);
+        const hI = L.trovaIntestazione(rows);
+        if (!L.eCarta(rows[hI] || [])) {
+          if (files.length === 1) { IMPORT = { rows, h: hI, mappa: L.proponiMappa(rows[hI] || []), nome: f.name, conto: "Carta" }; vai("#/mappa"); return; }
+          throw new Error(`${f.name}: formato non riconosciuto, caricalo da solo per scegliere le colonne`);
+        }
+        movs.push(...L.converti(rows, hI, L.proponiMappa(rows[hI])));
+      }
+      await importaMovimenti(movs, "Carta", null);
+    }, "Leggo i movimenti della carta…");
+  }
+
+  async function importaMovimenti(movs, conto, mappa) {
+    const r = await modifica(d => {
+      const visti = new Set(d.movimenti.map(m => m.hash));
+      let n = 0;
+      for (const m of movs) {
+        const hash = conto === "Carta" ? "C:" + m.hash : m.hash;
+        if (visti.has(hash)) continue;
+        visti.add(hash);
+        d.movimenti.push({ id: uid(), ...m, hash, conto, fattura_id: null, categoria: L.categoriaAuto(m.descrizione, m.importo), note: "" });
+        n++;
+      }
+      for (const m of d.movimenti) if (!m.fattura_id && !m.categoria && (m.conto || "BCC") === "BCC") { const c = L.categoriaAuto(m.descrizione, m.importo); if (c === "Addebito carta") m.categoria = c; }
+      if (mappa && conto === "BCC") d.impostazioni.mappa_banca = mappa;
+      return { n, auto: L.abbinaAutomatico(d) };
+    });
+    toast(`Importati ${r.n} movimenti nuovi (${conto === "Carta" ? "carta" : "conto"}) su ${movs.length}; ${r.auto} abbinati in automatico alle fatture.`);
+    vai("#/banca" + (conto === "Carta" ? "?filtro=tutti&conto=Carta" : ""));
   }
 
   VISTE.mappa = {
@@ -545,6 +591,7 @@
       const opz = c => `<option value="-1">— nessuna —</option>` + Array.from({ length: ncol }, (_, i) => `<option value="${i}" ${sel(i, mappa[c])}>${i + 1}: ${h(String(header[i] || "").slice(0, 30))}</option>`).join("");
       return `<h1>Controlla le colonne</h1>
       <p class="mut">${h(IMPORT.nome)}: ${rows.length} righe. Verifica le colonne (la scelta viene ricordata), poi importa.</p>
+      <p>Conto: <select id="mConto"><option ${sel("BCC", IMPORT.conto)}>BCC</option><option ${sel("Carta", IMPORT.conto)}>Carta</option></select></p>
       <div class="card"><div class="f">
         <div class="w2"><label>Riga di intestazione</label><select id="mH">${rows.slice(0, 60).map((r, i) => `<option value="${i}" ${sel(i, hI)}>${i + 1}: ${h(r.slice(0, 3).join(" | ").slice(0, 50))}</option>`).join("")}</select></div>
         ${[["data", "Data operazione"], ["valuta", "Data valuta"], ["descrizione", "Descrizione / causale"], ["importo", "Importo (con segno)"], ["dare", "oppure Dare / Uscite"], ["avere", "e Avere / Entrate"]].map(([k, l]) => `<div><label>${l}</label><select data-c="${k}">${opz(k)}</select></div>`).join("")}
@@ -553,28 +600,16 @@
       <h2>Anteprima</h2><div class="card"><table>${ante.map(m => `<tr><td>${dIta(m.data)}</td><td>${h(m.descrizione)}</td><td class="n">${eur(m.importo)}</td></tr>`).join("") || `<tr><td class="err">Nessun movimento riconosciuto: correggi le colonne.</td></tr>`}</table></div>`;
     },
     dopo() {
+      $("#mConto").onchange = e => { IMPORT.conto = e.target.value; };
       $("#mH").onchange = e => { IMPORT.h = +e.target.value; IMPORT.mappa = L.proponiMappa(IMPORT.rows[IMPORT.h] || []); render(); };
       document.querySelectorAll("[data-c]").forEach(s => { s.onchange = () => { IMPORT.mappa[s.dataset.c] = +s.value; render(); }; });
     },
   };
   G.importaBanca = () => prova(async () => {
     const movs = L.converti(IMPORT.rows, IMPORT.h, IMPORT.mappa);
-    const mappa = { ...IMPORT.mappa };
-    const r = await modifica(d => {
-      const visti = new Set(d.movimenti.map(m => m.hash));
-      let n = 0;
-      for (const m of movs) {
-        if (visti.has(m.hash)) continue;
-        visti.add(m.hash);
-        d.movimenti.push({ id: uid(), ...m, fattura_id: null, categoria: L.categoriaAuto(m.descrizione, m.importo), note: "" });
-        n++;
-      }
-      d.impostazioni.mappa_banca = mappa;
-      return { n, auto: L.abbinaAutomatico(d) };
-    });
+    const { conto, mappa } = IMPORT;
     IMPORT = null;
-    toast(`Importati ${r.n} movimenti nuovi su ${movs.length}; ${r.auto} abbinati in automatico alle fatture.`);
-    vai("#/banca");
+    await importaMovimenti(movs, conto || "BCC", { ...mappa });
   }, "Importazione…");
   G.abbina = (mid, fid) => prova(async () => {
     await modifica(d => { const m = d.movimenti.find(x => x.id === mid); if (m) { m.fattura_id = fid || null; m.categoria = fid ? (m.importo > 0 ? "Incasso fattura" : "Pagamento fornitore") : ""; } });
@@ -786,9 +821,9 @@
         [5, 6, 7, 8, 11], [11, 12, 7, 32, 15, 13, 12, 13, 11, 11, 11, 12, 50, 30]);
     }
     const byId = Object.fromEntries(D.fatture.map(f => [f.id, f]));
-    foglio("Banca", ["Data", "Valuta", "Descrizione", "Importo", "Categoria", "Fattura abbinata", "Note"],
-      p.mov.map(m => [dt(m.data), dt(m.valuta), m.descrizione, m.importo, m.categoria, byId[m.fattura_id] ? `${byId[m.fattura_id].numero} - ${byId[m.fattura_id].controparte}` : "", m.note || ""]),
-      [3], [11, 11, 70, 13, 20, 35, 30]);
+    foglio("Banca e carta", ["Data", "Valuta", "Conto", "Descrizione", "Importo", "Categoria", "Fattura abbinata", "Note"],
+      p.mov.map(m => [dt(m.data), dt(m.valuta), m.conto || "BCC", m.descrizione, m.importo, m.categoria, byId[m.fattura_id] ? `${byId[m.fattura_id].numero} - ${byId[m.fattura_id].controparte}` : "", m.note || ""]),
+      [4], [11, 11, 8, 70, 13, 20, 35, 30]);
     foglio("Note spese", ["Data", "Cliente", "Trasferta", "Categoria", "Descrizione", "Esercente", "P.IVA esercente", "Km", "€/km", "Importo", "Pagamento", "Rimborsabile", "Ricevuta"],
       p.sp.map(s => [dt(s.data), s.cliente, s.trasferta, s.categoria, s.descrizione, s.esercente, s.piva_esercente, s.km || null, s.km ? s.tariffa_km : null, s.importo, s.pagamento, s.rimborsabile ? "sì" : "", (s.ricevuta || "").split("/").pop()]),
       [9], [11, 25, 20, 18, 35, 25, 14, 8, 7, 12, 12, 11, 40]);
