@@ -152,12 +152,13 @@
     const pagato = {};
     for (const m of dati.movimenti) if (m.fattura_id) pagato[m.fattura_id] = (pagato[m.fattura_id] || 0) + Math.abs(m.importo);
     const og = oggi();
+    const chiuso = String((dati.impostazioni && dati.impostazioni.pagate_fino) || "").trim();
     return dati.fatture.map(f => {
       const p = r2(pagato[f.id] || 0);
       let stato;
       if (f.tipo_documento === "TD04" || f.tipo_documento === "TD08") stato = "nota credito";
       else if (/^TD(16|17|18|19|28)$/.test(f.tipo_documento || "")) stato = "autofattura";
-      else if (f.pagata_manuale || p >= f.da_pagare - 0.01) stato = "pagata";
+      else if (f.pagata_manuale || p >= f.da_pagare - 0.01 || (chiuso && f.data.slice(0, 4) <= chiuso)) stato = "pagata";
       else if (f.tipo === "ricevuta" && (f.modalita === "MP08" || f.modalita === "MP01") && !p) stato = "pagata";
       else if (p > 0) stato = "parziale";
       else if (f.scadenza && f.scadenza < og) stato = "scaduta";

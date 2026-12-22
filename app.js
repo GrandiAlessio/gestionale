@@ -16,7 +16,7 @@
 
   const DEFAULT_IMP = {
     denominazione: "", nome: "", cognome: "", piva: "", cf: "", indirizzo: "", cap: "", comune: "", provincia: "",
-    regime: "RF01", iban: "", tariffa_km: "0.00", prossimo_numero: "1", progressivo_invio: "1", giorni_pagamento: "30",
+    regime: "RF01", iban: "", tariffa_km: "0.00", pagate_fino: "2025", prossimo_numero: "1", progressivo_invio: "1", giorni_pagamento: "30",
     mappa_banca: null,
   };
   const vuoto = () => ({ versione: 1, impostazioni: { ...DEFAULT_IMP }, clienti: [], fatture: [], movimenti: [], spese: [] });
@@ -128,8 +128,9 @@
       const fs = fatture();
       const em = fs.filter(f => f.tipo === "emessa" && f.data.startsWith(anno));
       const ric = fs.filter(f => f.tipo === "ricevuta" && f.data.startsWith(anno));
-      const aperte = fs.filter(f => f.tipo === "emessa" && f.residuo > 0).sort((a, b) => (a.scadenza > b.scadenza ? 1 : -1));
-      const daPag = fs.filter(f => f.tipo === "ricevuta" && f.residuo > 0).sort((a, b) => (a.scadenza > b.scadenza ? 1 : -1));
+      const ordina = (a, b) => ((a.scadenza || a.data) > (b.scadenza || b.data) ? 1 : -1);
+      const aperte = em.filter(f => f.residuo > 0).sort(ordina);
+      const daPag = ric.filter(f => f.residuo > 0).sort(ordina);
       const nMov = D.movimenti.filter(m => !m.fattura_id && !m.categoria).length;
       const sp = D.spese.filter(s => s.data.startsWith(anno));
       const mesi = Array.from({ length: 12 }, () => [0, 0]);
@@ -152,8 +153,8 @@
       <div class="card"><b>Imponibile per mese</b> <span class="mut legenda"><i class="b1"></i>vendite <i class="b2"></i>acquisti</span>
         <div class="bars">${mesi.map((m, i) => `<div class="m"><div class="pair"><div class="b b1" style="height:${(m[0] / mx * 100).toFixed(1)}%" title="${eur(m[0])}"></div><div class="b b2" style="height:${(m[1] / mx * 100).toFixed(1)}%" title="${eur(m[1])}"></div></div><span class="mut">${nomiM[i]}</span></div>`).join("")}</div></div>
       <div class="due">
-        <div class="card"><h2>Da incassare</h2>${aperte.length ? `<table><tr><th>Scadenza</th><th>Cliente</th><th class="n">Residuo</th><th></th></tr>${aperte.slice(0, 10).map(f => `<tr><td>${dIta(f.scadenza)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a> <span class="mut">n. ${h(f.numero)}</span></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>${aperte.length > 10 ? `<p><a href="#/fatture?tipo=emessa">Tutte le ${aperte.length} fatture da incassare →</a></p>` : ""}` : `<p class="mut">Nessuna fattura aperta.</p>`}</div>
-        <div class="card"><h2>Fornitori da pagare</h2>${daPag.length ? `<table><tr><th>Scadenza</th><th>Fornitore</th><th class="n">Residuo</th><th></th></tr>${daPag.slice(0, 10).map(f => `<tr><td>${dIta(f.scadenza)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>${daPag.length > 10 ? `<p><a href="#/fatture?tipo=ricevuta">Tutte le ${daPag.length} fatture da pagare →</a></p>` : ""}` : `<p class="mut">Niente da pagare.</p>`}
+        <div class="card"><h2>Da incassare ${h(anno)}</h2>${aperte.length ? `<table><tr><th>Scad./data</th><th>Cliente</th><th class="n">Residuo</th><th></th></tr>${aperte.slice(0, 10).map(f => `<tr><td>${dIta(f.scadenza || f.data)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a> <span class="mut">n. ${h(f.numero)}</span></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>${aperte.length > 10 ? `<p><a href="#/fatture?tipo=emessa&anno=${anno}">Tutte le ${aperte.length} fatture da incassare →</a></p>` : ""}` : `<p class="mut">Nessuna fattura aperta.</p>`}</div>
+        <div class="card"><h2>Fornitori da pagare ${h(anno)}</h2>${daPag.length ? `<table><tr><th>Scad./data</th><th>Fornitore</th><th class="n">Residuo</th><th></th></tr>${daPag.slice(0, 10).map(f => `<tr><td>${dIta(f.scadenza || f.data)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a> <span class="mut">n. ${h(f.numero)}</span></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>${daPag.length > 10 ? `<p><a href="#/fatture?tipo=ricevuta&anno=${anno}">Tutte le ${daPag.length} fatture da pagare →</a></p>` : ""}` : `<p class="mut">Niente da pagare.</p>`}
         ${nMov ? `<p><a href="#/banca">${nMov} movimenti bancari da abbinare o classificare →</a></p>` : ""}</div>
       </div>`;
     },
@@ -870,7 +871,8 @@
         <div><label>Prossimo numero fattura</label><input name="prossimo_numero" value="${h(i.prossimo_numero)}"></div>
         <div><label>Progressivo invio (nome file XML)</label><input name="progressivo_invio" value="${h(i.progressivo_invio)}"></div>
         <div><label>Giorni pagamento predefiniti</label><input name="giorni_pagamento" value="${h(i.giorni_pagamento)}"></div>
-        <div><label>Rimborso km €/km (tabelle ACI)</label><input name="tariffa_km" value="${h(i.tariffa_km)}" inputmode="decimal"></div></div></div>
+        <div><label>Rimborso km €/km (tabelle ACI)</label><input name="tariffa_km" value="${h(i.tariffa_km)}" inputmode="decimal"></div>
+        <div><label>Considera pagate tutte le fatture fino all'anno</label><input name="pagate_fino" value="${h(i.pagate_fino || "")}" inputmode="numeric" placeholder="es. 2025 (vuoto = nessuno)"></div></div></div>
       <button>Salva impostazioni</button></form>
       <div class="card"><h2>Account e dati</h2>
         <p>Collegato come <b>${h(A.utente)}</b>. ${A.prova ? "I dati di prova restano solo in questo browser." : `I dati sono nella cartella OneDrive <b>${h(A.cartella)}</b>: <code>dati.json</code>, le fatture, le ricevute, gli export e una copia di sicurezza giornaliera in <code>backup</code>.`}</p>
