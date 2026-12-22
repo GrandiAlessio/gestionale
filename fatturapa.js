@@ -168,6 +168,7 @@
         imponibile: segno * r2(imponibile), iva: segno * r2(iva), totale: segno * r2(totale),
         ritenuta: r2(ritenuta), da_pagare: r2(impPag || (totale - ritenuta)),
         scadenza: scad.length ? scad[scad.length - 1] : "",
+        modalita: pag.length ? t(pag[0], "ModalitaPagamento") : "",
         descrizione: righe.slice(0, 3).map(r => r.descrizione).filter(Boolean).join(" | ").slice(0, 300),
         righe: righe.slice(0, 50), cedente: ced, cessionario: ces,
       };

@@ -222,7 +222,11 @@
             trovato = true;
             for (const f of rep.fatture) {
               const k = K(f);
-              if (chiavi.has(k)) { doppie++; continue; }
+              if (chiavi.has(k)) {
+                const ex = esistenti.get(k);
+                if (ex && !ex.modalita && f.modalita) completate.push({ k, modalita: f.modalita, soloDati: true }); else doppie++;
+                continue;
+              }
               chiavi.add(k);
               const { codice_destinatario, ...rec } = f;
               nuove.push({ id: uid(), ...rec, file: "", generata: false });
@@ -251,7 +255,7 @@
               const ex = esistenti.get(k);
               if (ex && !ex.file) {
                 if (salvato !== percorso) { await A.salvaFile(percorso, new Blob([v.buf])); salvato = percorso; }
-                completate.push({ k, file: percorso, righe: d.righe, descrizione: d.descrizione, scadenza: d.scadenza, da_pagare: d.da_pagare, ritenuta: d.ritenuta });
+                completate.push({ k, file: percorso, righe: d.righe, descrizione: d.descrizione, scadenza: d.scadenza, da_pagare: d.da_pagare, ritenuta: d.ritenuta, modalita: d.modalita || ex.modalita || "" });
               } else doppie++;
               continue;
             }
@@ -259,7 +263,7 @@
             if (salvato !== percorso) { await A.salvaFile(percorso, new Blob([v.buf])); salvato = percorso; }
             nuove.push({ id: uid(), tipo, tipo_documento: d.tipo_documento, numero: d.numero, data: d.data, controparte: cp.denominazione,
               piva_controparte: cp.piva || cp.cf, descrizione: d.descrizione, righe: d.righe, imponibile: d.imponibile, iva: d.iva,
-              totale: d.totale, ritenuta: d.ritenuta, da_pagare: d.da_pagare, scadenza: d.scadenza, pagata_manuale: false, file: percorso, generata: false });
+              totale: d.totale, ritenuta: d.ritenuta, da_pagare: d.da_pagare, scadenza: d.scadenza, modalita: d.modalita, pagata_manuale: false, file: percorso, generata: false });
             if (tipo === "emessa" && cp.denominazione) nuoviClienti.push({ ...cp, codice_destinatario: d.cessionario.codice_destinatario, pec: d.cessionario.pec });
           }
         } catch (e) { errori.push(`${v.nome}: ${e.message}`); }
@@ -268,7 +272,12 @@
       const nAuto = await modifica(d => {
         const mappa = new Map(d.fatture.map(f => [K(f), f]));
         for (const f of nuove) if (!mappa.has(K(f))) { d.fatture.push(f); mappa.set(K(f), f); }
-        for (const c of completate) { const f = mappa.get(c.k); if (f && !f.file) Object.assign(f, { ...c, k: undefined }); }
+        for (const c of completate) {
+          const f = mappa.get(c.k);
+          if (!f) continue;
+          if (c.soloDati) { if (!f.modalita) f.modalita = c.modalita; }
+          else if (!f.file) { const { k, soloDati, ...dati } = c; Object.assign(f, dati); }
+        }
         for (const c of nuoviClienti) {
           if (!d.clienti.some(x => (c.piva && x.piva === c.piva) || (c.cf && x.cf === c.cf) || x.denominazione === c.denominazione))
             d.clienti.push({ id: uid(), ...c });
@@ -276,7 +285,7 @@
         aggiornaNumero(d);
         return L.abbinaAutomatico(d);
       });
-      toast(`Importate ${nuove.length} fatture nuove${completate.length ? `, ${completate.length} completate con il file XML` : ""}${doppie ? `, ${doppie} già presenti` : ""}${nAuto ? `; ${nAuto} pagamenti abbinati` : ""}.`);
+      toast(`Importate ${nuove.length} fatture nuove${completate.length ? `, ${completate.length} completate` : ""}${doppie ? `, ${doppie} già presenti` : ""}${nAuto ? `; ${nAuto} pagamenti abbinati` : ""}.`);
       if (!nuove.length && !completate.length && !doppie && !errori.length) toast("Nessuna fattura trovata nei file scelti.", true);
       errori.slice(0, 5).forEach(e => toast(e, true));
       render();
@@ -312,7 +321,7 @@
       <div class="kpis">
         <div class="card kpi"><div class="l">${f.tipo === "emessa" ? "Cliente" : "Fornitore"}</div><div class="v s">${h(f.controparte)}</div><div class="mut">${h(f.piva_controparte)}</div></div>
         <div class="card kpi"><div class="l">Imponibile / IVA</div><div class="v s">${eur(f.imponibile)} / ${eur(f.iva)}</div><div class="mut">Totale ${eur(f.totale)}${f.ritenuta ? " · ritenuta " + eur(f.ritenuta) : ""}</div></div>
-        <div class="card kpi"><div class="l">Da pagare / pagato</div><div class="v s">${eur(f.da_pagare)} / ${eur(f.pagato)}</div><div class="mut">Scadenza ${dIta(f.scadenza) || "—"}</div></div></div>
+        <div class="card kpi"><div class="l">Da pagare / pagato</div><div class="v s">${eur(f.da_pagare)} / ${eur(f.pagato)}</div><div class="mut">Scadenza ${dIta(f.scadenza) || "—"}${f.modalita ? " · " + ({ MP01: "contanti", MP05: "bonifico", MP08: "carta", MP12: "RiBa", MP19: "SDD" }[f.modalita] || f.modalita) : ""}</div></div></div>
       ${(f.righe || []).length ? `<div class="card"><h2>Righe</h2><table><tr><th>Descrizione</th><th class="n">Q.tà</th><th class="n">Prezzo</th><th class="n">Totale</th><th class="n">IVA%</th></tr>
         ${f.righe.map(r => `<tr><td>${h(r.descrizione)}</td><td class="n">${h(r.quantita)}</td><td class="n">${h(r.prezzo)}</td><td class="n">${h(r.totale)}</td><td class="n">${h(r.aliquota)}</td></tr>`).join("")}</table></div>` : ""}
       <div class="card"><h2>Movimenti bancari abbinati</h2>${movs.length ? `<table>${movs.map(m => `<tr><td>${dIta(m.data)}</td><td>${h(m.descrizione)}</td><td class="n">${eur(m.importo)}</td><td><button class="sec sm" onclick="G.abbina('${m.id}','')">Scollega</button></td></tr>`).join("")}</table>` : `<p class="mut">Nessuno. Importa l'estratto conto in <a href="#/banca">Banca</a>.</p>`}</div>`;

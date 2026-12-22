@@ -147,6 +147,7 @@
       if (f.tipo_documento === "TD04" || f.tipo_documento === "TD08") stato = "nota credito";
       else if (/^TD(16|17|18|19|28)$/.test(f.tipo_documento || "")) stato = "autofattura";
       else if (f.pagata_manuale || p >= f.da_pagare - 0.01) stato = "pagata";
+      else if (f.tipo === "ricevuta" && (f.modalita === "MP08" || f.modalita === "MP01") && !p) stato = "pagata";
       else if (p > 0) stato = "parziale";
       else if (f.scadenza && f.scadenza < og) stato = "scaduta";
       else stato = "aperta";
@@ -173,7 +174,12 @@
       if (numeroCitato(f, descr)) s += 30;
       const parole = ((f.controparte || "").toUpperCase().match(/[A-Z0-9]{4,}/g) || []).filter(w => !STOP.includes(w));
       if (parole.some(w => descr.includes(w))) s += 20;
-      if (mov.data && f.data && mov.data < f.data) s -= 30;
+      if (mov.data && f.data && mov.data < f.data) {
+        const giorni = (new Date(f.data) - new Date(mov.data)) / 86400000;
+        if (giorni > 45) s -= 30; // pagamento anticipato (proforma) ammesso fino a 45 giorni prima
+      }
+      if (s >= 50 && s < 70 && tipo === "ricevuta" && /RI\.?BA\b|RIBA/.test(descr) && mov.data >= f.data &&
+          fattureStato.filter(x => x.tipo === tipo && aperta(x) && Math.abs(x.residuo - imp) < 0.01).length === 1) s += 20;
       if (s >= 20) out.push({ s, f });
     }
     return out.sort((a, b) => b.s - a.s || (a.f.data < b.f.data ? -1 : 1));
@@ -270,6 +276,7 @@
         imponibile: segno * imponibile, iva: segno * iva, totale: segno * totale, ritenuta: 0,
         da_pagare: r2(netto || totale), scadenza: "",
         pagata_manuale: !!pag && !pag.startsWith("non") && /(incassat|pagat)/.test(pag),
+        modalita: (String(g(r, "Metodo di pagamento") || "").match(/MP\d{2}/) || [""])[0],
         nome_file: String(g(r, "Nome file") || "").trim(),
         codice_destinatario: String(g(r, "Indirizzo telematico") || "").trim(),
       });
