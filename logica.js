@@ -145,11 +145,12 @@
       const p = r2(pagato[f.id] || 0);
       let stato;
       if (f.tipo_documento === "TD04" || f.tipo_documento === "TD08") stato = "nota credito";
+      else if (/^TD(16|17|18|19|28)$/.test(f.tipo_documento || "")) stato = "autofattura";
       else if (f.pagata_manuale || p >= f.da_pagare - 0.01) stato = "pagata";
       else if (p > 0) stato = "parziale";
       else if (f.scadenza && f.scadenza < og) stato = "scaduta";
       else stato = "aperta";
-      const residuo = ["pagata", "nota credito"].includes(stato) ? 0 : r2(Math.max(f.da_pagare - p, 0));
+      const residuo = ["pagata", "nota credito", "autofattura"].includes(stato) ? 0 : r2(Math.max(f.da_pagare - p, 0));
       return { ...f, pagato: p, stato, residuo };
     });
   }
@@ -172,7 +173,7 @@
       const num = (f.numero || "").toUpperCase().replace(/\s/g, "");
       if (num && new RegExp("(^|[^0-9])" + esc(num) + "(?![0-9])").test(compatta)) s += 30;
       else {
-        const cifre = num.replace(/\D/g, "");
+        const cifre = (num.match(/\d+/) || [""])[0].replace(/^0+/, "");
         if (cifre && new RegExp("(FATT|FT|FAT|N\\.|NR|SALDO|ACCONTO)\\D{0,6}0*" + cifre + "(?!\\d)").test(compatta)) s += 25;
       }
       const parole = ((f.controparte || "").toUpperCase().match(/[A-Z0-9]{4,}/g) || []).filter(w => !STOP.includes(w));
@@ -215,7 +216,54 @@
     });
   }
 
-  const api = { CAMPI, CATEGORIE_MOV, CATEGORIE_SPESE, parseCsv, trovaIntestazione, proponiMappa, parseImporto, parseData,
+  // ------------------------------------------------------------ report Excel di Aruba
+  function dataCella(v) {
+    if (v instanceof Date) return isoDate(new Date(v.getTime() + 12 * 3600 * 1000));
+    if (typeof v === "number" && v > 20000 && v < 80000) return isoDate(new Date(Math.round((v - 25569) * 86400000) + 12 * 3600 * 1000));
+    return parseData(String(v || "").slice(0, 10)) || "";
+  }
+  const numCella = v => (typeof v === "number" ? v : (parseImporto(v) || 0));
+
+  /** rows: righe del foglio (header:1). Restituisce null se non è un report Aruba, altrimenti {tipo, fatture:[...]} */
+  function leggiReportAruba(rows) {
+    const hi = rows.findIndex(r => r.some(c => String(c).trim() === "Nome file") && r.some(c => String(c).trim() === "Numero"));
+    if (hi < 0) return null;
+    const head = rows[hi].map(c => String(c).trim());
+    const col = n => head.indexOf(n);
+    const tipo = col("Cliente") >= 0 ? "emessa" : col("Fornitore") >= 0 ? "ricevuta" : null;
+    if (!tipo) return null;
+    const cCp = col(tipo === "emessa" ? "Cliente" : "Fornitore");
+    const cPag = col(tipo === "emessa" ? "Incassi" : "Pagamenti");
+    const cImp = head.map((h, i) => (/^Totale imponibile|^Totale (escluso|non soggetto|non imponibile|esente|regime|inversione|importo assoggettato)/.test(h) ? i : -1)).filter(i => i >= 0);
+    const g = (r, n) => { const i = col(n); return i >= 0 ? r[i] : ""; };
+    const fatture = [];
+    for (const r of rows.slice(hi + 1)) {
+      const numero = String(g(r, "Numero") || "").trim();
+      const data = dataCella(g(r, "Data documento"));
+      if (!numero || !data) continue;
+      const td = (String(g(r, "Tipo documento")).match(/TD\d{2}/) || ["TD01"])[0];
+      const segno = td === "TD04" || td === "TD08" ? -1 : 1;
+      const imponibile = r2(cImp.reduce((a, i) => a + numCella(r[i]), 0));
+      const iva = r2(numCella(g(r, "Totale IVA")));
+      const totale = r2(numCella(g(r, "Totale documento")) || imponibile + iva);
+      const netto = numCella(g(r, "Netto a pagare"));
+      const pag = String(cPag >= 0 ? r[cPag] : "").trim().toLowerCase();
+      fatture.push({
+        tipo, tipo_documento: td, numero, data,
+        controparte: String(r[cCp] || "").trim(),
+        piva_controparte: String(g(r, "P.IVA") || g(r, "Codice Fiscale") || "").trim(),
+        descrizione: "", righe: [],
+        imponibile: segno * imponibile, iva: segno * iva, totale: segno * totale, ritenuta: 0,
+        da_pagare: r2(netto || totale), scadenza: "",
+        pagata_manuale: !!pag && !pag.startsWith("non") && /(incassat|pagat)/.test(pag),
+        nome_file: String(g(r, "Nome file") || "").trim(),
+        codice_destinatario: String(g(r, "Indirizzo telematico") || "").trim(),
+      });
+    }
+    return { tipo, fatture };
+  }
+
+  const api = { leggiReportAruba, dataCella, CAMPI, CATEGORIE_MOV, CATEGORIE_SPESE, parseCsv, trovaIntestazione, proponiMappa, parseImporto, parseData,
     converti, categoriaAuto, statoFatture, candidati, abbinaAutomatico, riepilogoMesi, r2, oggi, isoDate, hash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Logica = api;

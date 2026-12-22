@@ -152,8 +152,8 @@
       <div class="card"><b>Imponibile per mese</b> <span class="mut legenda"><i class="b1"></i>vendite <i class="b2"></i>acquisti</span>
         <div class="bars">${mesi.map((m, i) => `<div class="m"><div class="pair"><div class="b b1" style="height:${(m[0] / mx * 100).toFixed(1)}%" title="${eur(m[0])}"></div><div class="b b2" style="height:${(m[1] / mx * 100).toFixed(1)}%" title="${eur(m[1])}"></div></div><span class="mut">${nomiM[i]}</span></div>`).join("")}</div></div>
       <div class="due">
-        <div class="card"><h2>Da incassare</h2>${aperte.length ? `<table><tr><th>Scadenza</th><th>Cliente</th><th class="n">Residuo</th><th></th></tr>${aperte.map(f => `<tr><td>${dIta(f.scadenza)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a> <span class="mut">n. ${h(f.numero)}</span></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>` : `<p class="mut">Nessuna fattura aperta.</p>`}</div>
-        <div class="card"><h2>Fornitori da pagare</h2>${daPag.length ? `<table><tr><th>Scadenza</th><th>Fornitore</th><th class="n">Residuo</th><th></th></tr>${daPag.map(f => `<tr><td>${dIta(f.scadenza)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>` : `<p class="mut">Niente da pagare.</p>`}
+        <div class="card"><h2>Da incassare</h2>${aperte.length ? `<table><tr><th>Scadenza</th><th>Cliente</th><th class="n">Residuo</th><th></th></tr>${aperte.slice(0, 10).map(f => `<tr><td>${dIta(f.scadenza)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a> <span class="mut">n. ${h(f.numero)}</span></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>${aperte.length > 10 ? `<p><a href="#/fatture?tipo=emessa">Tutte le ${aperte.length} fatture da incassare →</a></p>` : ""}` : `<p class="mut">Nessuna fattura aperta.</p>`}</div>
+        <div class="card"><h2>Fornitori da pagare</h2>${daPag.length ? `<table><tr><th>Scadenza</th><th>Fornitore</th><th class="n">Residuo</th><th></th></tr>${daPag.slice(0, 10).map(f => `<tr><td>${dIta(f.scadenza)}</td><td><a href="#/fattura?id=${f.id}">${h(f.controparte)}</a></td><td class="n">${eur(f.residuo)}</td><td>${tag(f.stato)}</td></tr>`).join("")}</table>${daPag.length > 10 ? `<p><a href="#/fatture?tipo=ricevuta">Tutte le ${daPag.length} fatture da pagare →</a></p>` : ""}` : `<p class="mut">Niente da pagare.</p>`}
         ${nMov ? `<p><a href="#/banca">${nMov} movimenti bancari da abbinare o classificare →</a></p>` : ""}</div>
       </div>`;
     },
@@ -171,9 +171,9 @@
       <div class="row between"><h1>Fatture ${tipo === "emessa" ? "emesse" : "ricevute"}</h1>
         <div class="row"><a class="btn ${tipo === "emessa" ? "" : "sec"}" href="#/fatture?tipo=emessa">Emesse</a><a class="btn ${tipo === "ricevuta" ? "" : "sec"}" href="#/fatture?tipo=ricevuta">Ricevute</a><a class="btn sec" href="#/nuovafattura">+ Nuova</a></div></div>
       <div class="card">
-        <div class="row"><label class="btn">Importa XML / P7M / ZIP da Aruba<input type="file" id="fileFatture" multiple accept=".xml,.p7m,.zip" hidden></label>
+        <div class="row"><label class="btn">Importa da Aruba (XML, P7M, ZIP o report Excel)<input type="file" id="fileFatture" multiple accept=".xml,.p7m,.zip,.xlsx,.xls" hidden></label>
         <select id="tipoImport"><option value="auto">Riconosci da P.IVA</option><option value="emessa">Sono emesse</option><option value="ricevuta">Sono ricevute</option></select></div>
-        <p class="mut">Su Aruba: Fatture inviate o ricevute → selezionale → Scarica (XML o ZIP). I file vengono salvati anche nella cartella OneDrive. Doppioni e notifiche SdI vengono ignorati.</p></div>
+        <p class="mut">Va bene il report Excel di Aruba (pulsante Esporta: importi, clienti, numeri) oppure i file delle fatture (seleziona → Scarica XML/originale: in più salva le righe e il file per il commercialista). Puoi caricare prima il report e poi gli XML: le fatture già presenti vengono completate, non duplicate.</p></div>
       <div class="row filtri">
         <select onchange="location.hash=this.value"><option value="${q("anno", "")}">Tutti gli anni</option>${anni.map(y => `<option value="${q("anno", y)}" ${sel(y, par.anno)}>${y}</option>`).join("")}</select>
         <select onchange="location.hash=this.value"><option value="${q("stato", "")}">Tutti gli stati</option>${["aperta", "scaduta", "parziale", "pagata", "nota credito"].map(s => `<option value="${q("stato", s)}" ${sel(s, par.stato)}>${s}</option>`).join("")}</select></div>
@@ -188,23 +188,50 @@
 
   async function importaFatture(files, forza) {
     await prova(async () => {
-      const voci = [];
+      const voci = [], report = [];
       for (const f of files) {
         if (/\.zip$/i.test(f.name)) {
           const z = await JSZip.loadAsync(await leggiFileInput(f));
           for (const n of Object.keys(z.files)) {
             const zf = z.files[n];
-            if (zf.dir || !/\.(xml|p7m)$/i.test(n) || F.eNotifica(n)) continue;
+            if (zf.dir) continue;
+            if (/\.xlsx?$/i.test(n)) { report.push({ nome: n.split("/").pop(), buf: await zf.async("uint8array") }); continue; }
+            if (!/\.(xml|p7m)$/i.test(n) || F.eNotifica(n)) continue;
             voci.push({ nome: n.split("/").pop(), buf: await zf.async("uint8array") });
           }
+        } else if (/\.xlsx?$/i.test(f.name)) {
+          report.push({ nome: f.name, buf: new Uint8Array(await leggiFileInput(f)) });
         } else if (/\.(xml|p7m)$/i.test(f.name) && !F.eNotifica(f.name)) {
           voci.push({ nome: f.name, buf: new Uint8Array(await leggiFileInput(f)) });
         }
       }
       const mia = imp().piva.replace(/\D/g, "");
-      const chiavi = new Set(D.fatture.map(f => [f.tipo, f.numero, f.data, f.piva_controparte].join("|")));
-      const nuove = [], nuoviClienti = [], errori = [];
+      const K = f => [f.tipo, f.numero, f.data, f.piva_controparte].join("|");
+      const esistenti = new Map(D.fatture.map(f => [K(f), f]));
+      const chiavi = new Set(esistenti.keys());
+      const nuove = [], nuoviClienti = [], errori = [], completate = [];
       let doppie = 0, i = 0;
+      for (const r of report) {
+        try {
+          const wb = XLSX.read(r.buf, { type: "array", cellDates: true });
+          let trovato = false;
+          for (const sn of wb.SheetNames) {
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: "" });
+            const rep = L.leggiReportAruba(rows);
+            if (!rep) continue;
+            trovato = true;
+            for (const f of rep.fatture) {
+              const k = K(f);
+              if (chiavi.has(k)) { doppie++; continue; }
+              chiavi.add(k);
+              const { codice_destinatario, ...rec } = f;
+              nuove.push({ id: uid(), ...rec, file: "", generata: false });
+              if (f.tipo === "emessa" && f.controparte) nuoviClienti.push({ denominazione: f.controparte, piva: /^\d{11}$/.test(f.piva_controparte) ? f.piva_controparte : "", cf: /^\d{11}$/.test(f.piva_controparte) ? "" : f.piva_controparte, paese: "IT", nazione: "IT", codice_destinatario: codice_destinatario === "0000000" ? "" : codice_destinatario });
+            }
+          }
+          if (!trovato) errori.push(`${r.nome}: non è un report fatture di Aruba`);
+        } catch (e) { errori.push(`${r.nome}: ${e.message}`); }
+      }
       for (const v of voci) {
         busy(`Importo ${++i} di ${voci.length}…`);
         try {
@@ -219,9 +246,16 @@
             }
             const cp = tipo === "emessa" ? d.cessionario : d.cedente;
             const k = [tipo, d.numero, d.data, cp.piva || cp.cf].join("|");
-            if (chiavi.has(k)) { doppie++; continue; }
-            chiavi.add(k);
             const percorso = `fatture/${tipo === "emessa" ? "emesse" : "ricevute"}/${d.data.slice(0, 4)}/${nomeFile(v.nome)}`;
+            if (chiavi.has(k)) {
+              const ex = esistenti.get(k);
+              if (ex && !ex.file) {
+                if (salvato !== percorso) { await A.salvaFile(percorso, new Blob([v.buf])); salvato = percorso; }
+                completate.push({ k, file: percorso, righe: d.righe, descrizione: d.descrizione, scadenza: d.scadenza, da_pagare: d.da_pagare, ritenuta: d.ritenuta });
+              } else doppie++;
+              continue;
+            }
+            chiavi.add(k);
             if (salvato !== percorso) { await A.salvaFile(percorso, new Blob([v.buf])); salvato = percorso; }
             nuove.push({ id: uid(), tipo, tipo_documento: d.tipo_documento, numero: d.numero, data: d.data, controparte: cp.denominazione,
               piva_controparte: cp.piva || cp.cf, descrizione: d.descrizione, righe: d.righe, imponibile: d.imponibile, iva: d.iva,
@@ -232,8 +266,9 @@
       }
       busy("Salvataggio…");
       const nAuto = await modifica(d => {
-        const k = new Set(d.fatture.map(f => [f.tipo, f.numero, f.data, f.piva_controparte].join("|")));
-        for (const f of nuove) if (!k.has([f.tipo, f.numero, f.data, f.piva_controparte].join("|"))) d.fatture.push(f);
+        const mappa = new Map(d.fatture.map(f => [K(f), f]));
+        for (const f of nuove) if (!mappa.has(K(f))) { d.fatture.push(f); mappa.set(K(f), f); }
+        for (const c of completate) { const f = mappa.get(c.k); if (f && !f.file) Object.assign(f, { ...c, k: undefined }); }
         for (const c of nuoviClienti) {
           if (!d.clienti.some(x => (c.piva && x.piva === c.piva) || (c.cf && x.cf === c.cf) || x.denominazione === c.denominazione))
             d.clienti.push({ id: uid(), ...c });
@@ -241,7 +276,8 @@
         aggiornaNumero(d);
         return L.abbinaAutomatico(d);
       });
-      toast(`Importate ${nuove.length} fatture nuove${doppie ? `, ${doppie} già presenti` : ""}${nAuto ? `; ${nAuto} pagamenti abbinati` : ""}.`);
+      toast(`Importate ${nuove.length} fatture nuove${completate.length ? `, ${completate.length} completate con il file XML` : ""}${doppie ? `, ${doppie} già presenti` : ""}${nAuto ? `; ${nAuto} pagamenti abbinati` : ""}.`);
+      if (!nuove.length && !completate.length && !doppie && !errori.length) toast("Nessuna fattura trovata nei file scelti.", true);
       errori.slice(0, 5).forEach(e => toast(e, true));
       render();
     }, "Lettura fatture…");
@@ -250,11 +286,13 @@
   /** Porta "prossimo numero" oltre l'ultima fattura emessa dell'anno in corso. */
   function aggiornaNumero(d) {
     const anno = L.oggi().slice(0, 4);
-    const max = Math.max(0, ...d.fatture.filter(f => f.tipo === "emessa" && f.data.startsWith(anno))
-      .map(f => parseInt((String(f.numero).match(/\d+/) || ["0"])[0], 10)));
+    const n = f => parseInt((String(f.numero).match(/\d+/) || ["0"])[0], 10);
+    const em = d.fatture.filter(f => f.tipo === "emessa" && f.data.startsWith(anno) && f.tipo_documento !== "TD04");
+    if (!em.length) return;
+    const ultima = em.reduce((a, f) => (n(f) > n(a) ? f : a));
     const cur = String(d.impostazioni.prossimo_numero || "1");
-    const m = cur.match(/^(\D*)(\d+)(.*)$/);
-    if (m && parseInt(m[2], 10) <= max) d.impostazioni.prossimo_numero = m[1] + (max + 1) + m[3];
+    if (parseInt((cur.match(/\d+/) || ["0"])[0], 10) <= n(ultima))
+      d.impostazioni.prossimo_numero = String(ultima.numero).replace(/\d+/, m => String(n(ultima) + 1).padStart(m.length, "0"));
   }
 
   VISTE.fattura = {
