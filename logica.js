@@ -1,0 +1,222 @@
+/* Logica: estratto conto, stato fatture, abbinamenti, riepiloghi. Nessun accesso a DOM o rete. */
+(function (root) {
+  "use strict";
+
+  const CAMPI = ["data", "valuta", "descrizione", "importo", "dare", "avere"];
+  const PAROLE = {
+    data: ["data contabile", "data operazione", "data op", "data reg", "data"],
+    valuta: ["data valuta", "valuta"],
+    descrizione: ["descrizione", "causale", "dettaglio", "operazione", "movimento"],
+    importo: ["importo", "ammontare"],
+    dare: ["dare", "uscite", "addebiti", "addebito"],
+    avere: ["avere", "entrate", "accrediti", "accredito"],
+  };
+  const CATEGORIE_MOV = ["", "Incasso fattura", "Pagamento fornitore", "F24 / tasse", "Banca: commissioni",
+    "Carburante / auto", "Spese trasferta", "Prelievo / personale", "Giroconto", "Altro"];
+  const CATEGORIE_SPESE = ["Vitto", "Alloggio", "Carburante", "Pedaggi", "Parcheggi", "Treno/aereo/taxi",
+    "Rimborso km", "Materiale/attrezzatura", "Telefono/internet", "Software", "Altro"];
+
+  const r2 = v => Math.round((v + Number.EPSILON) * 100) / 100;
+  const oggi = () => { const d = new Date(); return isoDate(d); };
+  const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  // ------------------------------------------------------------ CSV
+  function parseCsv(text) {
+    const first = text.split(/\r?\n/).slice(0, 30).join("\n");
+    const delim = [";", "\t", ",", "|"].reduce((best, d) => (first.split(d).length > first.split(best).length ? d : best), ";");
+    const rows = []; let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+        else cell += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cell.trim()); cell = ""; }
+      else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell.trim()); rows.push(row); row = []; cell = "";
+      } else cell += ch;
+    }
+    if (cell || row.length) { row.push(cell.trim()); rows.push(row); }
+    return rows;
+  }
+
+  function trovaIntestazione(rows) {
+    const k = [...PAROLE.importo, ...PAROLE.dare, ...PAROLE.avere];
+    for (let i = 0; i < Math.min(rows.length, 60); i++) {
+      const low = rows[i].map(c => String(c).toLowerCase());
+      if (low.some(c => c.startsWith("data")) && low.some(c => k.some(p => c.includes(p)))) return i;
+    }
+    return 0;
+  }
+
+  function proponiMappa(header) {
+    const low = header.map(c => String(c).toLowerCase().trim());
+    const m = {};
+    const usati = () => Object.values(m);
+    for (const campo of ["valuta", "dare", "avere", "importo", "descrizione", "data"]) {
+      outer: for (const p of PAROLE[campo]) {
+        for (let i = 0; i < low.length; i++) {
+          if (usati().includes(i)) continue;
+          const c = low[i];
+          if ((c === p || c.includes(p)) && !(campo === "data" && c.includes("valuta"))) { m[campo] = i; break outer; }
+        }
+      }
+    }
+    const out = {};
+    for (const c of CAMPI) out[c] = m[c] ?? -1;
+    return out;
+  }
+
+  function parseImporto(s) {
+    s = String(s == null ? "" : s).replace(/€|EUR|\s|\u00a0/g, "").trim();
+    if (!s) return null;
+    const neg = s.startsWith("-") || (s.startsWith("(") && s.endsWith(")")) || s.endsWith("-");
+    s = s.replace(/^[-+(]+|[-+)]+$/g, "");
+    if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+    else if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+    const v = Number(s);
+    if (!isFinite(v) || s === "") return null;
+    return neg ? -v : v;
+  }
+
+  function parseData(s) {
+    s = String(s == null ? "" : s).trim().slice(0, 10);
+    let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+    if (m) {
+      let y = +m[3]; if (y < 100) y += 2000;
+      const d = new Date(y, +m[2] - 1, +m[1]);
+      if (d.getDate() === +m[1]) return isoDate(d);
+    }
+    m = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+    return null;
+  }
+
+  function hash(str) { // FNV-1a 53 bit
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  }
+
+  function converti(rows, h, mappa) {
+    const col = (r, k) => { const i = mappa[k]; return i >= 0 && i < r.length ? r[i] : ""; };
+    const out = [], visti = {};
+    for (const r of rows.slice(h + 1)) {
+      const data = parseData(col(r, "data"));
+      if (!data) continue;
+      let imp;
+      if (mappa.importo >= 0) imp = parseImporto(col(r, "importo"));
+      else {
+        const d = parseImporto(col(r, "dare")), a = parseImporto(col(r, "avere"));
+        if (d == null && a == null) continue;
+        imp = (a ? Math.abs(a) : 0) - (d ? Math.abs(d) : 0);
+      }
+      if (imp == null || Math.abs(imp) < 0.005) continue;
+      const descrizione = String(col(r, "descrizione")).replace(/\s+/g, " ").trim();
+      const chiave = `${data}|${imp.toFixed(2)}|${descrizione}`;
+      visti[chiave] = (visti[chiave] || 0) + 1;
+      out.push({ data, valuta: parseData(col(r, "valuta")) || "", descrizione, importo: r2(imp), hash: hash(chiave + "|" + visti[chiave]) });
+    }
+    return out;
+  }
+
+  function categoriaAuto(d, imp) {
+    d = d.toUpperCase();
+    if (d.includes("F24") || d.includes("DELEGA")) return "F24 / tasse";
+    if (["COMMISSION", "CANONE", "COMPETENZE", "IMPOSTA DI BOLLO"].some(k => d.includes(k))) return "Banca: commissioni";
+    if (d.includes("PRELIEVO") && imp < 0) return "Prelievo / personale";
+    if (d.includes("GIROCONTO")) return "Giroconto";
+    return "";
+  }
+
+  // ------------------------------------------------------------ fatture
+  function statoFatture(dati) {
+    const pagato = {};
+    for (const m of dati.movimenti) if (m.fattura_id) pagato[m.fattura_id] = (pagato[m.fattura_id] || 0) + Math.abs(m.importo);
+    const og = oggi();
+    return dati.fatture.map(f => {
+      const p = r2(pagato[f.id] || 0);
+      let stato;
+      if (f.tipo_documento === "TD04" || f.tipo_documento === "TD08") stato = "nota credito";
+      else if (f.pagata_manuale || p >= f.da_pagare - 0.01) stato = "pagata";
+      else if (p > 0) stato = "parziale";
+      else if (f.scadenza && f.scadenza < og) stato = "scaduta";
+      else stato = "aperta";
+      const residuo = ["pagata", "nota credito"].includes(stato) ? 0 : r2(Math.max(f.da_pagare - p, 0));
+      return { ...f, pagato: p, stato, residuo };
+    });
+  }
+
+  const STOP = ["SRL", "SPA", "SNC", "SAS", "SOCIETA", "DITTA", "INDUSTRIA", "ITALIA", "S.R.L.", "S.P.A."];
+  const aperta = f => ["aperta", "scaduta", "parziale"].includes(f.stato);
+
+  function candidati(mov, fattureStato) {
+    const tipo = mov.importo > 0 ? "emessa" : "ricevuta";
+    const imp = Math.abs(mov.importo);
+    const descr = (mov.descrizione || "").toUpperCase();
+    const compatta = descr.replace(/\s/g, "");
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const out = [];
+    for (const f of fattureStato) {
+      if (f.tipo !== tipo || !aperta(f)) continue;
+      let s = 0;
+      if (Math.abs(f.residuo - imp) < 0.01) s += 50;
+      else if (Math.abs(f.da_pagare - imp) < 0.01) s += 40;
+      const num = (f.numero || "").toUpperCase().replace(/\s/g, "");
+      if (num && new RegExp("(^|[^0-9])" + esc(num) + "(?![0-9])").test(compatta)) s += 30;
+      else {
+        const cifre = num.replace(/\D/g, "");
+        if (cifre && new RegExp("(FATT|FT|FAT|N\\.|NR|SALDO|ACCONTO)\\D{0,6}0*" + cifre + "(?!\\d)").test(compatta)) s += 25;
+      }
+      const parole = ((f.controparte || "").toUpperCase().match(/[A-Z0-9]{4,}/g) || []).filter(w => !STOP.includes(w));
+      if (parole.some(w => descr.includes(w))) s += 20;
+      if (mov.data && f.data && mov.data < f.data) s -= 30;
+      if (s >= 20) out.push({ s, f });
+    }
+    return out.sort((a, b) => b.s - a.s || (a.f.data < b.f.data ? -1 : 1));
+  }
+
+  /** Abbina in automatico; modifica dati.movimenti; restituisce il numero di abbinamenti */
+  function abbinaAutomatico(dati) {
+    let n = 0;
+    const movs = dati.movimenti.filter(m => !m.fattura_id).sort((a, b) => (a.data < b.data ? -1 : 1));
+    for (const m of movs) {
+      const c = candidati(m, statoFatture(dati));
+      if (!c.length) continue;
+      const top = c[0].s;
+      if (top >= 70 && c.filter(x => x.s === top).length === 1) {
+        m.fattura_id = c[0].f.id;
+        m.categoria = m.importo > 0 ? "Incasso fattura" : "Pagamento fornitore";
+        n++;
+      }
+    }
+    return n;
+  }
+
+  function riepilogoMesi(em, ric, mov, sp) {
+    const r = {};
+    const g = m => (r[m] = r[m] || { vendite: 0, iva_debito: 0, acquisti: 0, iva_credito: 0, entrate: 0, uscite: 0, note_spese: 0 });
+    for (const f of em) { const x = g(f.data.slice(0, 7)); x.vendite += f.imponibile; x.iva_debito += f.iva; }
+    for (const f of ric) { const x = g(f.data.slice(0, 7)); x.acquisti += f.imponibile; x.iva_credito += f.iva; }
+    for (const m of mov) { const x = g(m.data.slice(0, 7)); if (m.importo > 0) x.entrate += m.importo; else x.uscite -= m.importo; }
+    for (const s of sp) g(s.data.slice(0, 7)).note_spese += s.importo;
+    return Object.keys(r).sort().map(m => {
+      const x = r[m];
+      for (const k in x) x[k] = r2(x[k]);
+      x.saldo_iva = r2(x.iva_debito - x.iva_credito);
+      return [m, x];
+    });
+  }
+
+  const api = { CAMPI, CATEGORIE_MOV, CATEGORIE_SPESE, parseCsv, trovaIntestazione, proponiMappa, parseImporto, parseData,
+    converti, categoriaAuto, statoFatture, candidati, abbinaAutomatico, riepilogoMesi, r2, oggi, isoDate, hash };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.Logica = api;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gestionale</title>
+<meta name="theme-color" content="#1f4e79">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gestionale">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="schermata" hidden></div>
+<div id="app" hidden>
+  <header><span class="logo">Gestionale</span>
+    <nav>
+      <a href="#/cruscotto" data-v="cruscotto">Cruscotto</a>
+      <a href="#/fatture" data-v="fatture">Fatture</a>
+      <a href="#/banca" data-v="banca">Banca</a>
+      <a href="#/spese" data-v="spese">Note spese</a>
+      <a href="#/clienti" data-v="clienti">Clienti</a>
+      <a href="#/commercialista" data-v="commercialista">Commercialista</a>
+      <a href="#/impostazioni" data-v="impostazioni">⚙ <span id="utente"></span></a>
+    </nav>
+  </header>
+  <main id="main"></main>
+</div>
+<div id="busy" hidden><div><i></i><span>Attendi…</span></div></div>
+<div id="toasts"></div>
+<script src="lib/msal-browser.min.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="config.js"></script>
+<script src="fatturapa.js"></script>
+<script src="logica.js"></script>
+<script src="archivio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
